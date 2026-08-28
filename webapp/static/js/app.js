@@ -871,11 +871,14 @@ async function lancerRestaurationProduction(btn) {
   const confirmation = qs("prod-confirmation").value.trim();
 
   try {
-    const r = await occuper(btn, "ecrasement en cours\u2026", () =>
-      api("/admin/production", {
-        method: "POST",
-        body: JSON.stringify({ collection, sauvegarde, confirmation }),
-      })
+    const r = await suivre(
+      btn, "ecrasement en cours\u2026", `restauration en production de ${collection}`,
+      { operation: "production", sauvegarde },
+      () =>
+        api("/admin/production", {
+          method: "POST",
+          body: JSON.stringify({ collection, sauvegarde, confirmation }),
+        })
     );
 
     const sec = r.sauvegarde_de_securite;
@@ -983,10 +986,115 @@ async function occuper(btn, libelle, operation) {
   }
 }
 
-function journaliser(titreOperation, lignes) {
+// Etat du journal. Les operations etant synchrones, c'est le seul endroit qui
+// peut montrer qu'il se passe quelque chose PENDANT l'attente : sans lui, le
+// panneau reste fige 20 a 30 s et on ne sait pas si le clic a pris.
+const journal = { titre: "", debut: 0, vivant: [], final: [] };
+
+function rendreJournal() {
   const zone = qs("admin-journal");
-  const corps = (lignes && lignes.length ? lignes : ["(aucune sortie)"]).join("\n");
-  zone.textContent = `--- ${titreOperation}\n${corps}`;
+  if (!zone) return;
+  const morceaux = [];
+  if (journal.titre) morceaux.push(`--- ${journal.titre}`);
+  journal.vivant.forEach((l) => morceaux.push(`> ${l}`));
+  journal.final.forEach((l) => morceaux.push(l));
+  zone.textContent = morceaux.length ? morceaux.join("\n") : "Aucune operation lancee.";
+}
+
+function journaliser(titreOperation, lignes) {
+  journal.titre = titreOperation;
+  journal.vivant = [];
+  journal.final = lignes && lignes.length ? lignes : ["(aucune sortie)"];
+  rendreJournal();
+}
+
+// Valeur suivie d'une tranche, pour savoir si la progression a bouge.
+function valeurProgression(operation, p) {
+  if (!p || p.indisponible) return null;
+  if (operation === "sauvegarde") return p.octets;
+  if (operation === "restauration") return p.total;
+  return p.documents;
+}
+
+// Une ligne lisible a partir de la tranche renvoyee par /admin/progression.
+function ligneProgression(operation, p) {
+  if (!p || p.indisponible) return null;
+  const nb = (n) => Number(n).toLocaleString("fr-FR");
+  const part = p.part === null || p.part === undefined ? "" : ` (${p.part} %)`;
+
+  if (operation === "sauvegarde") {
+    return p.nom ? `${p.nom} : ${p.taille} ecrits${part}` : null;
+  }
+  const attendu = p.attendu ? ` / ${nb(p.attendu)}` : "";
+  if (operation === "restauration") {
+    return `copie : ${nb(p.total)}${attendu} documents${part}`;
+  }
+  return `${p.collection} : ${nb(p.documents)}${attendu} documents${part}`;
+}
+
+// Enveloppe occuper() en ajoutant tout le retour visuel : ligne de lancement
+// immediate, chrono, sondage de progression, defilement jusqu'au journal.
+// `sonde` est soit null (chrono seul), soit les parametres de /admin/progression.
+async function suivre(btn, libelle, titre, sonde, operation) {
+  journal.titre = titre;
+  journal.debut = Date.now();
+  journal.final = [];
+  journal.vivant = [
+    `lancee a ${new Date().toLocaleTimeString("fr-FR")}`,
+    "en cours... 0 s",
+  ];
+  rendreJournal();
+
+  const zone = qs("admin-journal");
+  if (zone) {
+    zone.classList.add("en-cours");
+    // les boutons sont dans la barre du haut, le journal en bas de page :
+    // sans ce defilement, le retour visuel reste hors de l'ecran
+    zone.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  toast(`${titre} : lancement`);
+
+  // Premiere valeur observee. Elle n'est PAS affichee : au demarrage d'une
+  // restauration, l'ancienne copie est encore complete et on afficherait 100 %
+  // pendant les secondes qui precedent le --drop. On n'affiche donc la
+  // progression qu'une fois qu'elle a bouge. Le chrono, lui, part de zero.
+  let reference = null;
+  let tics = 0;
+  const minuteur = setInterval(() => {
+    tics += 1;
+    const secondes = Math.round((Date.now() - journal.debut) / 1000);
+    journal.vivant[1] = `en cours... ${secondes} s`;
+    rendreJournal();
+
+    if (!sonde || tics % 3 !== 0) return;   // sondage toutes les ~1,5 s
+    const params = new URLSearchParams(sonde).toString();
+    api(`/admin/progression?${params}`)
+      .then((p) => {
+        const valeur = valeurProgression(sonde.operation, p);
+        if (valeur === null) return;
+        if (reference === null) {
+          reference = valeur;               // premier releve : on se tait
+          return;
+        }
+        if (valeur === reference && journal.vivant.length < 3) return;
+        const ligne = ligneProgression(sonde.operation, p);
+        if (ligne) {
+          journal.vivant[2] = ligne;
+          rendreJournal();
+        }
+      })
+      .catch(() => {
+        // Un sondage indisponible n'est pas une erreur de l'operation :
+        // on reste muet plutot que d'alarmer sur un symptome secondaire.
+      });
+  }, 500);
+
+  try {
+    return await occuper(btn, libelle, operation);
+  } finally {
+    clearInterval(minuteur);
+    if (zone) zone.classList.remove("en-cours");
+  }
 }
 
 async function loadAdmin() {
@@ -1091,8 +1199,10 @@ async function renderSauvegardes() {
 
 async function lancerSauvegarde(btn) {
   try {
-    const r = await occuper(btn, "sauvegarde en cours…", () =>
-      api("/admin/sauvegardes", { method: "POST" })
+    const r = await suivre(
+      btn, "sauvegarde en cours…", "sauvegarde",
+      { operation: "sauvegarde" },
+      () => api("/admin/sauvegardes", { method: "POST" })
     );
     journaliser(`sauvegarde ${r.nom}`, r.journal);
     toast(`Sauvegarde ${r.nom} : ${r.taille} en ${r.duree_s} s`);
@@ -1106,8 +1216,10 @@ async function lancerSauvegarde(btn) {
 
 async function restaurerSauvegarde(nom, btn) {
   try {
-    const r = await occuper(btn, "restauration…", () =>
-      api("/admin/restauration", { method: "POST", body: JSON.stringify({ sauvegarde: nom }) })
+    const r = await suivre(
+      btn, "restauration…", `restauration de ${nom}`,
+      { operation: "restauration", sauvegarde: nom },
+      () => api("/admin/restauration", { method: "POST", body: JSON.stringify({ sauvegarde: nom }) })
     );
 
     const etiquette = (v) => {
@@ -1159,8 +1271,9 @@ async function restaurerSauvegarde(nom, btn) {
 
 async function nettoyerControle(btn) {
   try {
-    const r = await occuper(btn, "suppression…", () =>
-      api("/admin/controle", { method: "DELETE" })
+    const r = await suivre(
+      btn, "suppression…", "suppression de la copie de controle", null,
+      () => api("/admin/controle", { method: "DELETE" })
     );
     journaliser("suppression de la copie de controle", [
       r.etait_presente

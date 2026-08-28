@@ -884,3 +884,15 @@ body {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ---------- JOURNAL : operation en cours ---------- */
+
+/* Reutilise @keyframes shimmer, deja defini pour .stat-card.skeleton. */
+.admin-journal.en-cours {
+  border-left: 3px solid var(--accent);
+  color: var(--text);
+  background: linear-gradient(90deg,
+              var(--bg-elevated), var(--panel-2), var(--bg-elevated));
+  background-size: 200% 100%;
+  animation: shimmer 1.8s infinite;
+}

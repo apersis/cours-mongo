@@ -647,6 +647,18 @@ def admin_etat():
     return executer_admin(admin.etat)
 
 
+@app.get("/api/admin/progression")
+def admin_progression():
+    """Sondage pendant une operation longue. Volontairement sans etat serveur.
+
+    Le front l'interroge toutes les 1,5 s : la reponse doit rester minuscule,
+    d'ou le parametre operation qui ne renvoie que la tranche utile.
+    """
+    operation = (request.args.get("operation") or "").strip()
+    sauvegarde = (request.args.get("sauvegarde") or "").strip() or None
+    return executer_admin(lambda: admin.progression(operation, sauvegarde))
+
+
 @app.get("/api/admin/outils")
 def admin_outils():
     return executer_admin(admin.verifier_outils)

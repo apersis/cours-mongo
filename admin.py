@@ -199,6 +199,18 @@ def _client(uri: str):
     return MongoClient(uri, serverSelectionTimeoutMS=20000)
 
 
+# Clients reutilises par progression() uniquement. Le sondage tourne toutes les
+# 1,5 s pendant une operation longue : ouvrir une connexion a chaque appel serait
+# du gaspillage. Les autres operations gardent _client() et son close() explicite.
+_CLIENTS: dict = {}
+
+
+def _client_cache(uri: str):
+    if uri not in _CLIENTS:
+        _CLIENTS[uri] = _client(uri)
+    return _CLIENTS[uri]
+
+
 def _hote_lisible(uri: str) -> str:
     """Hote de la cible, sans identifiant, pour affichage."""
     sans_schema = re.sub(r"^mongodb(\+srv)?://", "", uri)
@@ -328,6 +340,116 @@ def etat_cible() -> dict:
     finally:
         cli.close()
     return infos
+
+
+# --- Progression d'une operation en cours -----------------------------------
+
+OPERATIONS_SUIVIES = ("sauvegarde", "restauration", "production")
+
+
+def progression(operation: str, sauvegarde: str | None = None) -> dict:
+    """Avancement d'une operation longue, sans aucun etat cote serveur.
+
+    On ne suit pas de tache : on lit des grandeurs qui bougent d'elles-memes.
+      - sauvegarde  : le dossier que sauvegarder() a cree AVANT de lancer
+                      mongodump grossit a mesure que le dump s'ecrit ;
+      - restauration: les collections de la copie se remplissent ;
+      - production  : la collection ecrasee se remplit.
+
+    C'est ce qui evite un dictionnaire de jobs et des threads a defendre a
+    l'oral. En contrepartie, la valeur est une observation, pas un pourcentage
+    garanti : le sondage n'a aucun moyen de savoir qu'une operation a echoue.
+    """
+    if operation not in OPERATIONS_SUIVIES:
+        raise AdminError(
+            f"operation inconnue : {operation!r}. "
+            f"Attendu : {', '.join(OPERATIONS_SUIVIES)}."
+        )
+
+    if operation == "sauvegarde":
+        return _progression_sauvegarde()
+    if operation == "restauration":
+        return _progression_restauration(sauvegarde)
+    return _progression_production(sauvegarde)
+
+
+def _reference_attendue(nom: str | None = None) -> dict:
+    """Comptages du manifeste de la sauvegarde visee, ou de la plus recente.
+
+    Le nom vient du front, qui sait laquelle il restaure : sans lui, restaurer
+    une vieille sauvegarde afficherait un denominateur faux.
+    """
+    if nom and not ("/" in nom or "\\" in nom):
+        manifeste = _manifeste(DOSSIER_SAUVEGARDES / nom)
+        if manifeste:
+            return manifeste.get("collections") or {}
+
+    dispo = lister_sauvegardes()
+    if not dispo:
+        return {}
+    return (_manifeste(DOSSIER_SAUVEGARDES / dispo[0]["nom"]) or {}).get(
+        "collections") or {}
+
+
+def _progression_sauvegarde() -> dict:
+    """Taille du dump en cours d'ecriture, comparee au dump complet precedent."""
+    dispo = lister_sauvegardes()
+    if not dispo:
+        return {"nom": None, "octets": 0, "taille": "0 Ko",
+                "reference_octets": None, "part": None}
+
+    courant = dispo[0]
+    octets = taille_dossier(DOSSIER_SAUVEGARDES / courant["nom"])
+    # le dump precedent sert d'echelle : meme base, meme compression
+    reference = dispo[1]["octets"] if len(dispo) > 1 else None
+    part = round(min(100.0, octets / reference * 100), 1) if reference else None
+
+    return {
+        "nom": courant["nom"],
+        "octets": octets,
+        "taille": octets_lisibles(octets),
+        "reference_octets": reference,
+        "part": part,
+    }
+
+
+def _progression_restauration(sauvegarde: str | None = None) -> dict:
+    """Remplissage de la copie sur l'instance cible."""
+    attendu_par_coll = _reference_attendue(sauvegarde)
+    attendu = sum(attendu_par_coll.values()) or None
+
+    documents, total = {}, 0
+    try:
+        db = _client_cache(URI_RESTAURATION)[BASE_CONTROLE]
+        for c in COLLECTIONS:
+            n = db[c].estimated_document_count()
+            documents[c] = n
+            total += n
+    except Exception as e:                 # cible injoignable pendant le sondage
+        return {"documents": {}, "total": 0, "attendu": attendu, "part": None,
+                "indisponible": masquer(str(e))}
+
+    part = round(min(100.0, total / attendu * 100), 1) if attendu else None
+    return {"documents": documents, "total": total, "attendu": attendu,
+            "part": part}
+
+
+def _progression_production(sauvegarde: str | None = None) -> dict:
+    """Remplissage de la collection ecrasee sur le cluster du rendu."""
+    attendu_par_coll = _reference_attendue(sauvegarde)
+    collection = COLLECTIONS_RESTAURABLES_EN_PRODUCTION[0]
+    attendu = attendu_par_coll.get(collection)
+
+    try:
+        db = _client_cache(charger_uri())[NOM_BASE]
+        n = db[collection].estimated_document_count()
+    except Exception as e:
+        return {"collection": collection, "documents": 0, "attendu": attendu,
+                "part": None, "indisponible": masquer(str(e))}
+
+    part = round(min(100.0, n / attendu * 100), 1) if attendu else None
+    return {"collection": collection, "documents": n, "attendu": attendu,
+            "part": part}
 
 
 def etat() -> dict:

@@ -381,6 +381,34 @@ la phrase exacte reçoit un 400.
 
 Le périmètre est imposé par `--nsInclude` : une seule collection, jamais la base.
 
+#### Suivi des opérations dans l'interface
+
+Les opérations sont **synchrones** : la requête HTTP dure le temps de l'outil, 24 s pour
+un `mongodump`, ~13 s pour une restauration. Le panneau _Journal_ affiche donc, dès le
+clic, une ligne de lancement et un chrono qui s'incrémente, et la page défile jusqu'à lui.
+Sans ça, on ne sait pas si l'action est partie — les boutons sont dans la barre du haut,
+le journal en bas de page.
+
+La progression chiffrée vient d'un endpoint **sans état** :
+`GET /api/admin/progression?operation=...`. Aucun dictionnaire de tâches, aucun thread à
+suivre côté serveur : on lit des grandeurs qui bougent d'elles-mêmes.
+
+| Opération | Grandeur observée |
+| --- | --- |
+| Sauvegarde | taille du dossier de dump, créé avant que `mongodump` démarre |
+| Restauration | comptages de `musique_restore` qui se remplissent |
+| Restauration en production | comptage de la collection écrasée |
+
+Deux conséquences à assumer. D'une part le sondage ne sait pas qu'une opération a
+échoué : il observe, il ne suit pas. D'autre part la première valeur relevée n'est
+jamais affichée, parce qu'au début d'une restauration l'ancienne copie est encore
+complète et on afficherait 100 % pendant les secondes qui précèdent le `--drop`. La
+progression n'apparaît donc qu'une fois qu'elle a bougé ; le chrono, lui, part de zéro.
+
+Mesuré pendant une restauration : 22,7 % → 42,3 % → 63,4 % → 82,8 % → 100 %. Et pendant
+qu'un dump bloque sa propre requête, `GET /api/admin/etat` répond en 0,35 s : Flask sert
+bien les sondages en parallèle (`threaded` est actif par défaut).
+
 #### Aucun identifiant n'est jamais affiché
 
 L'URI de production contient le mot de passe. Toute sortie de `mongodump` /
