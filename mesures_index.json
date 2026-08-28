@@ -1,0 +1,277 @@
+{
+  "mesures": {
+    "index1": {
+      "avant": {
+        "etapes": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "etape_gagnante": "COLLSCAN",
+        "index_utilise": null,
+        "sort_bloquant": true,
+        "totalDocsExamined": 586672,
+        "totalKeysExamined": 0,
+        "nReturned": 58,
+        "executionTimeMillis": 422,
+        "runs_ms": [
+          377,
+          422,
+          466,
+          488,
+          415
+        ],
+        "docs_stables": true,
+        "phase": "avant",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "artiste_principal_id": "2d0hyoQ5ynDBnkvAbJKORj"
+          },
+          "sort": {
+            "sortie.annee": -1
+          }
+        }
+      },
+      "apres": {
+        "etapes": [
+          "FETCH",
+          "IXSCAN"
+        ],
+        "etape_gagnante": "IXSCAN",
+        "index_utilise": "artiste_principal_id_1_sortie.annee_-1",
+        "sort_bloquant": false,
+        "totalDocsExamined": 58,
+        "totalKeysExamined": 58,
+        "nReturned": 58,
+        "executionTimeMillis": 0,
+        "runs_ms": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "docs_stables": true,
+        "phase": "apres",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "artiste_principal_id": "2d0hyoQ5ynDBnkvAbJKORj"
+          },
+          "sort": {
+            "sortie.annee": -1
+          }
+        }
+      }
+    },
+    "index2": {
+      "avant": {
+        "etapes": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "etape_gagnante": "COLLSCAN",
+        "index_utilise": null,
+        "sort_bloquant": true,
+        "totalDocsExamined": 586672,
+        "totalKeysExamined": 0,
+        "nReturned": 20,
+        "executionTimeMillis": 418,
+        "runs_ms": [
+          418,
+          400,
+          414,
+          438,
+          421
+        ],
+        "docs_stables": true,
+        "phase": "avant",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "sortie.annee": 2015
+          },
+          "sort": {
+            "popularite": -1
+          },
+          "limit": 20
+        }
+      },
+      "apres": {
+        "etapes": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "etape_gagnante": "IXSCAN",
+        "index_utilise": "sortie.annee_1_popularite_-1",
+        "sort_bloquant": false,
+        "totalDocsExamined": 20,
+        "totalKeysExamined": 20,
+        "nReturned": 20,
+        "executionTimeMillis": 0,
+        "runs_ms": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "docs_stables": true,
+        "phase": "apres",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "sortie.annee": 2015
+          },
+          "sort": {
+            "popularite": -1
+          },
+          "limit": 20
+        }
+      }
+    },
+    "index3_simple": {
+      "avant": {
+        "etapes": [
+          "COLLSCAN"
+        ],
+        "etape_gagnante": "COLLSCAN",
+        "index_utilise": null,
+        "sort_bloquant": false,
+        "totalDocsExamined": 586672,
+        "totalKeysExamined": 0,
+        "nReturned": 533,
+        "executionTimeMillis": 555,
+        "runs_ms": [
+          558,
+          533,
+          555,
+          581,
+          545
+        ],
+        "docs_stables": true,
+        "phase": "avant",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "nom": {
+              "$regex": "amour",
+              "$options": "i"
+            }
+          }
+        }
+      }
+    },
+    "index3_texte": {
+      "avant": {
+        "erreur": "index texte absent, le serveur refuse la requete : la colonne AVANT de ce cas est la ligne $regex",
+        "phase": "avant",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "$text": {
+              "$search": "amour"
+            }
+          }
+        }
+      },
+      "apres": {
+        "etapes": [
+          "TEXT_MATCH",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "etape_gagnante": "IXSCAN",
+        "index_utilise": "nom_text",
+        "sort_bloquant": false,
+        "totalDocsExamined": 151,
+        "totalKeysExamined": 151,
+        "nReturned": 151,
+        "executionTimeMillis": 0,
+        "runs_ms": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "docs_stables": true,
+        "phase": "apres",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "$text": {
+              "$search": "amour"
+            }
+          }
+        }
+      }
+    },
+    "index4": {
+      "avant": {
+        "etapes": [
+          "COLLSCAN"
+        ],
+        "etape_gagnante": "COLLSCAN",
+        "index_utilise": null,
+        "sort_bloquant": false,
+        "totalDocsExamined": 586672,
+        "totalKeysExamined": 0,
+        "nReturned": 58,
+        "executionTimeMillis": 653,
+        "runs_ms": [
+          659,
+          653,
+          631,
+          686,
+          650
+        ],
+        "docs_stables": true,
+        "phase": "avant",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "artistes.id": "2d0hyoQ5ynDBnkvAbJKORj"
+          }
+        }
+      },
+      "apres": {
+        "etapes": [
+          "FETCH",
+          "IXSCAN"
+        ],
+        "etape_gagnante": "IXSCAN",
+        "index_utilise": "artistes.id_1",
+        "sort_bloquant": false,
+        "totalDocsExamined": 58,
+        "totalKeysExamined": 58,
+        "nReturned": 58,
+        "executionTimeMillis": 0,
+        "runs_ms": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "docs_stables": true,
+        "phase": "apres",
+        "requete": {
+          "find": "titres",
+          "filter": {
+            "artistes.id": "2d0hyoQ5ynDBnkvAbJKORj"
+          }
+        }
+      }
+    }
+  },
+  "derniere_execution": "2026-08-28T07:49:18+00:00",
+  "protocole": {
+    "runs_retenus": 5,
+    "rodage": 1,
+    "artiste_test": "2d0hyoQ5ynDBnkvAbJKORj",
+    "annee_test": 2015,
+    "mot_test": "amour"
+  }
+}

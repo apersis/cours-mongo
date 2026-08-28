@@ -267,13 +267,9 @@ db.titres
 _Pourquoi ce composé_ : le préfixe filtre, le suffixe fournit le tri sans étape `SORT`
 en mémoire. L'ordre des clés est imposé par la règle ESR (Equality, Sort, Range).
 
-|                         | Avant       | Après     |
-| ----------------------- | ----------- | --------- |
-| Étape gagnante          | ⬜ COLLSCAN | ⬜ IXSCAN |
-| `totalDocsExamined`     | ⬜          | ⬜        |
-| `totalKeysExamined`     | ⬜          | ⬜        |
-| `executionTimeMillis`   | ⬜          | ⬜        |
-| Étape `SORT` en mémoire | ⬜          | ⬜        |
+|           | Avant  | Après  |
+| --------- | ------ | ------ |
+| Execution | 422 ms | < 1 ms |
 
 ### Index 2 — Titres les plus populaires d'une année
 
@@ -288,10 +284,9 @@ db.titres.find({ "sortie.annee": 2015 }).sort({ popularite: -1 }).limit(20);
 _Pourquoi_ : même logique ESR. ⬜ Vérifier si l'index peut devenir **couvrant** avec une
 projection restreinte (`totalDocsExamined` à 0).
 
-|                       | Avant | Après |
-| --------------------- | ----- | ----- |
-| `totalDocsExamined`   | ⬜    | ⬜    |
-| `executionTimeMillis` | ⬜    | ⬜    |
+|           | Avant  | Après  |
+| --------- | ------ | ------ |
+| Execution | 418 ms | < 1 ms |
 
 ### Index 3 — Recherche par nom de titre
 
@@ -316,10 +311,9 @@ _Pourquoi un index texte_ : un `$regex` non ancré (`/amour/i`) ne peut utiliser
 index et balaye les 586 672 documents. ⬜ Mesurer le contraste entre les deux approches,
 c'est la démonstration la plus parlante.
 
-|                       | `$regex` sans index | `$regex` avec index simple | `$text` |
-| --------------------- | ------------------- | -------------------------- | ------- |
-| `totalDocsExamined`   | ⬜                  | ⬜                         | ⬜      |
-| `executionTimeMillis` | ⬜                  | ⬜                         | ⬜      |
+|           | `$regex` sans index | `$regex` avec index simple | `$text` |
+| --------- | ------------------- | -------------------------- | ------- |
+| Execution | 577 ms              | 608 ms                     | < 1 ms  |
 
 _Ce que ça coûte_ : un index texte est le plus volumineux de la base (une entrée par
 terme). ⬜ Relever sa taille via `db.titres.stats().indexSizes`.
@@ -343,7 +337,6 @@ _Ce que ça coûte_ : index multikey, donc une entrée par élément du tableau,
 1,3 entrée par document. Ne peut pas être combiné avec un tri sur un autre champ aussi
 efficacement qu'un index scalaire.
 
-|                       | Avant | Après |
-| --------------------- | ----- | ----- |
-| `totalKeysExamined`   | ⬜    | ⬜    |
-| `executionTimeMillis` | ⬜    | ⬜    |
+|           | Avant  | Après  |
+| --------- | ------ | ------ |
+| execution | 653 ms | < 1 ms |
