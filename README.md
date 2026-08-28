@@ -187,7 +187,7 @@ aucune décision n'est gratuite.
 | **Ce qui a tranché** | Déduplication gratuite à l'import : un doublon est rejeté par l'index unique `_id` (erreur 11000, comptée et ignorée par le script). Économie d'un index unique supplémentaire qui aurait été nécessaire sur un champ `spotify_id`. La jointure `artistes.id → artistes._id` porte directement sur la clé primaire. |
 | **Ce que ça coûte**  | Clé de 22 octets contre 12 pour un `ObjectId`, répétée dans chaque entrée d'index : environ +7 Mo sur l'index `_id` des deux collections. Perte de l'ordre chronologique d'insertion qu'un `ObjectId` porte implicitement.                                                                                          |
 
-### 3.8 Fiches reconstruites pour les références non résolues
+### 3.7 Fiches reconstruites pour les références non résolues
 
 |                         |                                                                                                                                                                                                                                                                                                                                |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -315,18 +315,18 @@ dump contient : les comptages annoncés par `mongodump` lui-même et les noms d'
 lus dans les fichiers `.metadata.json.gz`. La vérification porte sur trois critères
 distincts :
 
-| Critère | Ce qu'il prouve |
-| --- | --- |
-| Écritures sans perte | `mongorestore` annonce 0 échec, et la copie contient bien ce qu'il dit avoir écrit |
-| Fidélité au dump | la copie contient exactement les comptages et index enregistrés à la sauvegarde |
-| Dérive de la production | écart entre la base actuelle et la sauvegarde — **information, jamais un échec** |
+| Critère                 | Ce qu'il prouve                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| Écritures sans perte    | `mongorestore` annonce 0 échec, et la copie contient bien ce qu'il dit avoir écrit |
+| Fidélité au dump        | la copie contient exactement les comptages et index enregistrés à la sauvegarde    |
+| Dérive de la production | écart entre la base actuelle et la sauvegarde — **information, jamais un échec**   |
 
 Un dump antérieur à l'ajout du manifeste reste vérifiable sur le premier critère :
 la fidélité est alors rapportée comme _non vérifiable_ plutôt que supposée bonne.
 
 Résultat mesuré :
 
-|            | Dump                       | Copie restaurée (locale)                  |
+|            | Dump                       | Copie restaurée (locale)                 |
 | ---------- | -------------------------- | ---------------------------------------- |
 | `artistes` | 81 776 documents, 1 index  | 81 776 documents, 1 index                |
 | `titres`   | 586 672 documents, 5 index | 586 672 documents, 5 index               |
@@ -369,11 +369,11 @@ _Administration_, dans un panneau séparé et signalé comme tel.
 
 Trois garde-fous, dans cet ordre :
 
-| Garde-fou | Effet |
-| --- | --- |
-| Liste blanche | seules les collections de `COLLECTIONS_RESTAURABLES_EN_PRODUCTION` sont acceptées. `titres` en est absente : 130 Mo à réécrire sur un cluster dont on ne sait pas mesurer la place libre, c'est ainsi qu'on a bloqué les écritures deux fois |
-| Phrase de confirmation | l'appelant doit fournir `ECRASER LA PRODUCTION` mot pour mot. Dans le front, le bouton reste désactivé jusqu'à la frappe exacte. Une case à cocher se clique par réflexe, une phrase se tape |
-| Dump de sécurité | l'état courant de la collection est sauvegardé dans `backups/_avant_restauration/` **avant** le `--drop`. C'est le seul chemin de retour si la restauration tourne mal |
+| Garde-fou              | Effet                                                                                                                                                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Liste blanche          | seules les collections de `COLLECTIONS_RESTAURABLES_EN_PRODUCTION` sont acceptées. `titres` en est absente : 130 Mo à réécrire sur un cluster dont on ne sait pas mesurer la place libre, c'est ainsi qu'on a bloqué les écritures deux fois |
+| Phrase de confirmation | l'appelant doit fournir `ECRASER LA PRODUCTION` mot pour mot. Dans le front, le bouton reste désactivé jusqu'à la frappe exacte. Une case à cocher se clique par réflexe, une phrase se tape                                                 |
+| Dump de sécurité       | l'état courant de la collection est sauvegardé dans `backups/_avant_restauration/` **avant** le `--drop`. C'est le seul chemin de retour si la restauration tourne mal                                                                       |
 
 Les trois sont implémentés dans `admin.py`, pas dans le front : la route HTTP se
 contente de transmettre, et `admin.py` revalide tout. Un appel direct à l'API sans
@@ -393,11 +393,11 @@ La progression chiffrée vient d'un endpoint **sans état** :
 `GET /api/admin/progression?operation=...`. Aucun dictionnaire de tâches, aucun thread à
 suivre côté serveur : on lit des grandeurs qui bougent d'elles-mêmes.
 
-| Opération | Grandeur observée |
-| --- | --- |
-| Sauvegarde | taille du dossier de dump, créé avant que `mongodump` démarre |
-| Restauration | comptages de `musique_restore` qui se remplissent |
-| Restauration en production | comptage de la collection écrasée |
+| Opération                  | Grandeur observée                                             |
+| -------------------------- | ------------------------------------------------------------- |
+| Sauvegarde                 | taille du dossier de dump, créé avant que `mongodump` démarre |
+| Restauration               | comptages de `musique_restore` qui se remplissent             |
+| Restauration en production | comptage de la collection écrasée                             |
 
 Deux conséquences à assumer. D'une part le sondage ne sait pas qu'une opération a
 échoué : il observe, il ne suit pas. D'autre part la première valeur relevée n'est
