@@ -246,6 +246,176 @@ Toutes les constantes de périmètre et de budget sont regroupées en tête du s
 **Le script ne crée aucun index**, volontairement : la mesure `explain` avant index
 fait partie du livrable (§5). Le budget réserve la place nécessaire.
 
+### Lancement du front
+
+Une application Flask dans `webapp/` sert une console CRUD sur les deux collections,
+plus un onglet qui affiche cette documentation.
+
+```powershell
+pip install -r .\webapp\requirements.txt   # flask, pymongo, python-dotenv
+python .\webapp\app.py
+```
+
+Puis ouvrir <http://localhost:5000>.
+
+Le serveur lit le **même** `.env` que `populate.py` : `MONGO_URI`, plus `MONGO_DB`
+facultatif qui vaut `musique` par défaut. Au démarrage il teste la connexion et
+s'arrête en code 1 si Atlas est injoignable.
+
+Quatre vues : _Tableau de bord_, _Artistes_, _Titres_ et _Documentation_.
+
+**L'onglet Documentation** rend ce fichier `README.md`, relu sur disque à chaque
+ouverture via `GET /api/readme`. Il n'y a donc aucune copie à régénérer : une
+modification du fichier apparaît au rafraîchissement de la page, sans redémarrer Flask.
+Le rendu markdown et le diagramme de la §2 reposent sur `marked` et `mermaid` chargés
+depuis un CDN, donc un accès internet est requis — ce que la démonstration exige déjà
+puisque la base est sur Atlas. Sans CDN la page se replie sur la source markdown brute
+plutôt que de rester vide.
+
+### Sauvegarde et restauration
+
+`admin.py` porte les opérations d'administration. Le même code sert en ligne de
+commande et derrière les boutons de l'onglet _Administration_ du front.
+
+```powershell
+python .\admin.py etat          # comptages, stockage, quota, cible de restauration
+python .\admin.py outils        # versions de mongodump et mongorestore
+python .\admin.py sauvegarder   # mongodump vers backups/
+python .\admin.py lister        # sauvegardes disponibles
+python .\admin.py restaurer     # mongorestore vers l'instance de contrôle
+python .\admin.py nettoyer      # supprime la base de contrôle
+
+# DESTRUCTIF : écrase une collection du cluster du rendu
+python .\admin.py restaurer-production --collection artistes --confirmer "ECRASER LA PRODUCTION"
+```
+
+Les dumps vont dans `backups/`, **jamais versionné** (voir `.gitignore`) : la base
+complète compressée pèse 75,7 Mo, produits en 28 s.
+
+#### La restauration ne va pas sur le cluster du rendu
+
+Elle écrit sur une **instance distincte** — `MONGO_URI_RESTAURATION`, par défaut le
+MongoDB local — dans la base `musique_restore`. Un garde-fou refuse l'opération si
+`MONGO_URI_RESTAURATION` désigne le cluster de production.
+
+Ce n'est pas un contournement, c'est le scénario réel d'une reprise après sinistre :
+on ne restaure pas une sauvegarde par-dessus la base qu'on cherche à sauver.
+
+#### La référence de vérification est le dump, pas la base de production
+
+C'est le point le moins évident du livrable, et il vient d'une erreur que nous avons
+faite. Notre première version comparait la copie restaurée à la base **vivante** sur
+Atlas. Conséquence : dès qu'on créait un artiste depuis l'onglet _Artistes_, la
+restauration suivante était déclarée non conforme — alors que le dump s'était
+restauré parfaitement. Ce n'était pas la restauration qui échouait, c'était la
+référence qui bougeait.
+
+Chaque sauvegarde écrit donc un `sauvegarde.json` dans son dossier, qui fige ce que le
+dump contient : les comptages annoncés par `mongodump` lui-même et les noms d'index
+lus dans les fichiers `.metadata.json.gz`. La vérification porte sur trois critères
+distincts :
+
+| Critère | Ce qu'il prouve |
+| --- | --- |
+| Écritures sans perte | `mongorestore` annonce 0 échec, et la copie contient bien ce qu'il dit avoir écrit |
+| Fidélité au dump | la copie contient exactement les comptages et index enregistrés à la sauvegarde |
+| Dérive de la production | écart entre la base actuelle et la sauvegarde — **information, jamais un échec** |
+
+Un dump antérieur à l'ajout du manifeste reste vérifiable sur le premier critère :
+la fidélité est alors rapportée comme _non vérifiable_ plutôt que supposée bonne.
+
+Résultat mesuré :
+
+|            | Dump                       | Copie restaurée (locale)                  |
+| ---------- | -------------------------- | ---------------------------------------- |
+| `artistes` | 81 776 documents, 1 index  | 81 776 documents, 1 index                |
+| `titres`   | 586 672 documents, 5 index | 586 672 documents, 5 index               |
+| Durée      | 22,6 s pour le mongodump   | 12,5 s pour 668 448 documents            |
+| Occupation | 75,7 Mo compressés         | 90 à 190 Mo selon le moment de la mesure |
+
+Les index sont reconstruits à la restauration : le dump embarque leurs définitions.
+
+L'occupation de la copie n'est **pas** un chiffre stable : trois mesures successives
+juste après restauration ont donné 88, 189 puis 109 Mo. `storageSize` reflète l'état
+des fichiers WiredTiger à l'instant de la lecture, pas une taille logique. C'est la
+conformité des comptages et des index qui fait la preuve, pas l'occupation.
+
+#### Pourquoi pas une base de contrôle sur le même cluster
+
+Nous avons essayé, deux fois, et les deux échecs sont instructifs.
+
+1. **Avec reconstruction des index.** Le cluster est passé de 230 Mo à 513 Mo alors
+   que 23 % des titres seulement étaient écrits : quota dépassé, **écritures
+   bloquées**. `mongorestore` crée les index avant d'insérer, et une construction
+   incrémentale fragmente bien plus que l'index compact issu d'un chargement en masse.
+2. **Avec `--noIndexRestore`.** Échec au même endroit, à 133 000 titres. `dbStats`
+   n'annonce que 230,5 Mo et **0 Mo d'espace libre récupérable**, mais Atlas facturait
+   déjà 512 Mo : l'espace des bases supprimées n'est pas rendu au volume, et `compact`
+   est interdit sur un tier partagé.
+
+Conséquence à retenir : **la marge affichée par `admin.py etat` est un plafond
+optimiste, pas une garantie.** La seule mesure fiable du quota est celle d'Atlas.
+
+#### Restaurer vraiment en production, au niveau collection
+
+Restaurer la base entière sur le M0 est impossible (voir ci-dessus). Restaurer **une
+collection** l'est : `artistes` pèse 9,8 Mo. C'est ce qui permet de répondre par une
+démonstration à la question « votre sauvegarde restaure-t-elle vraiment en
+production ? », au lieu d'avouer une restauration jamais testée sur la cible réelle.
+
+L'opération est **destructive** : `mongorestore --drop` supprime la collection vivante
+avant de la réécrire. Elle est disponible en ligne de commande et dans l'onglet
+_Administration_, dans un panneau séparé et signalé comme tel.
+
+Trois garde-fous, dans cet ordre :
+
+| Garde-fou | Effet |
+| --- | --- |
+| Liste blanche | seules les collections de `COLLECTIONS_RESTAURABLES_EN_PRODUCTION` sont acceptées. `titres` en est absente : 130 Mo à réécrire sur un cluster dont on ne sait pas mesurer la place libre, c'est ainsi qu'on a bloqué les écritures deux fois |
+| Phrase de confirmation | l'appelant doit fournir `ECRASER LA PRODUCTION` mot pour mot. Dans le front, le bouton reste désactivé jusqu'à la frappe exacte. Une case à cocher se clique par réflexe, une phrase se tape |
+| Dump de sécurité | l'état courant de la collection est sauvegardé dans `backups/_avant_restauration/` **avant** le `--drop`. C'est le seul chemin de retour si la restauration tourne mal |
+
+Les trois sont implémentés dans `admin.py`, pas dans le front : la route HTTP se
+contente de transmettre, et `admin.py` revalide tout. Un appel direct à l'API sans
+la phrase exacte reçoit un 400.
+
+Le périmètre est imposé par `--nsInclude` : une seule collection, jamais la base.
+
+#### Suivi des opérations dans l'interface
+
+Les opérations sont **synchrones** : la requête HTTP dure le temps de l'outil, 24 s pour
+un `mongodump`, ~13 s pour une restauration. Le panneau _Journal_ affiche donc, dès le
+clic, une ligne de lancement et un chrono qui s'incrémente, et la page défile jusqu'à lui.
+Sans ça, on ne sait pas si l'action est partie — les boutons sont dans la barre du haut,
+le journal en bas de page.
+
+La progression chiffrée vient d'un endpoint **sans état** :
+`GET /api/admin/progression?operation=...`. Aucun dictionnaire de tâches, aucun thread à
+suivre côté serveur : on lit des grandeurs qui bougent d'elles-mêmes.
+
+| Opération | Grandeur observée |
+| --- | --- |
+| Sauvegarde | taille du dossier de dump, créé avant que `mongodump` démarre |
+| Restauration | comptages de `musique_restore` qui se remplissent |
+| Restauration en production | comptage de la collection écrasée |
+
+Deux conséquences à assumer. D'une part le sondage ne sait pas qu'une opération a
+échoué : il observe, il ne suit pas. D'autre part la première valeur relevée n'est
+jamais affichée, parce qu'au début d'une restauration l'ancienne copie est encore
+complète et on afficherait 100 % pendant les secondes qui précèdent le `--drop`. La
+progression n'apparaît donc qu'une fois qu'elle a bougé ; le chrono, lui, part de zéro.
+
+Mesuré pendant une restauration : 22,7 % → 42,3 % → 63,4 % → 82,8 % → 100 %. Et pendant
+qu'un dump bloque sa propre requête, `GET /api/admin/etat` répond en 0,35 s : Flask sert
+bien les sondages en parallèle (`threaded` est actif par défaut).
+
+#### Aucun identifiant n'est jamais affiché
+
+L'URI de production contient le mot de passe. Toute sortie de `mongodump` /
+`mongorestore` traverse un masquage avant d'être journalisée ou renvoyée au
+navigateur, y compris sur les erreurs inattendues. C'est indispensable : la
+soutenance est un enregistrement d'écran continu.
+
 ---
 
 ## 5. Index justifiés et mesurés
@@ -281,9 +451,6 @@ db.titres.createIndex({ "sortie.annee": 1, popularite: -1 });
 db.titres.find({ "sortie.annee": 2015 }).sort({ popularite: -1 }).limit(20);
 ```
 
-_Pourquoi_ : même logique ESR. ⬜ Vérifier si l'index peut devenir **couvrant** avec une
-projection restreinte (`totalDocsExamined` à 0).
-
 |           | Avant  | Après  |
 | --------- | ------ | ------ |
 | Execution | 418 ms | < 1 ms |
@@ -308,15 +475,14 @@ db.titres.find({ nom: /amour/i });
 ```
 
 _Pourquoi un index texte_ : un `$regex` non ancré (`/amour/i`) ne peut utiliser aucun
-index et balaye les 586 672 documents. ⬜ Mesurer le contraste entre les deux approches,
-c'est la démonstration la plus parlante.
+index et balaye les 586 672 documents.
 
 |           | `$regex` sans index | `$regex` avec index simple | `$text` |
 | --------- | ------------------- | -------------------------- | ------- |
 | Execution | 577 ms              | 608 ms                     | < 1 ms  |
 
 _Ce que ça coûte_ : un index texte est le plus volumineux de la base (une entrée par
-terme). ⬜ Relever sa taille via `db.titres.stats().indexSizes`.
+terme).
 
 ### Index 4 — Toutes les apparitions d'un artiste, featurings inclus
 
@@ -340,3 +506,32 @@ efficacement qu'un index scalaire.
 |           | Avant  | Après  |
 | --------- | ------ | ------ |
 | execution | 653 ms | < 1 ms |
+
+---
+
+## 6. Faiblesses assumées
+
+Nommées ici volontairement, avant qu'on nous les trouve.
+
+**La restauration ne tient pas sur le cluster du rendu.** Restaurer une copie de
+contrôle sur le M0 lui-même est impossible, et nous l'avons mesuré deux fois plutôt
+qu'une. Avec reconstruction des index, le cluster passe de 230 Mo à 513 Mo pour 23 %
+des titres seulement : quota dépassé, écritures bloquées. Avec `--noIndexRestore`,
+échec au même endroit à 133 000 titres, parce que `dbStats` annonce 230,5 Mo et
+0 Mo d'espace récupérable quand Atlas facture déjà 512 Mo : l'espace des bases
+supprimées n'est pas rendu au volume et `compact` est interdit sur un tier partagé.
+
+La restauration va donc sur une instance distincte, ce qui est de toute façon le
+scénario réel d'une reprise après sinistre. Ce que ça coûte : la conformité est
+démontrée ailleurs que sur la cible de production, et nous ne pouvons pas prouver
+qu'un écrasement de `musique` par son propre dump aboutirait. Sur un M10, la question
+ne se poserait pas.
+
+**La marge de stockage que nous affichons est optimiste.** `admin.py etat` additionne
+les `dbStats` du cluster, or Atlas facture sensiblement plus. Le chiffre sert à repérer
+une dérive, pas à décider qu'une écriture de 200 Mo passera. La seule mesure fiable
+est celle de l'interface Atlas.
+
+**Écrire est lent sur le M0.** La même restauration prend 12,4 s en local pour 668 448
+documents, contre plus de dix minutes sur le M0 pour en écrire un cinquième. Le tier
+gratuit convient à la lecture et à la démonstration, pas à un chargement répété.

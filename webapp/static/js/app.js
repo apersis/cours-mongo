@@ -84,6 +84,8 @@ const VIEW_META = {
   dashboard: { title: "Tableau de bord", subtitle: "Vue d'ensemble de la base de données" },
   artistes: { title: "Artistes", subtitle: "Gérer la collection des artistes" },
   titres: { title: "Titres", subtitle: "Gérer la collection des titres" },
+  readme: { title: "Documentation", subtitle: "README du projet, relu depuis README.md" },
+  admin: { title: "Administration", subtitle: "Sauvegarde et restauration de la base" },
 };
 
 function setView(view) {
@@ -103,6 +105,8 @@ function setView(view) {
   if (view === "dashboard") loadDashboard();
   if (view === "artistes") loadArtistes();
   if (view === "titres") loadTitres();
+  if (view === "readme") loadReadme();
+  if (view === "admin") loadAdmin();
 }
 
 function renderTopbarActions(view) {
@@ -131,6 +135,21 @@ function renderTopbarActions(view) {
 
     container.appendChild(search);
     container.appendChild(btn);
+  }
+
+  if (view === "admin") {
+    const sauvegarde = document.createElement("button");
+    sauvegarde.className = "btn primary";
+    sauvegarde.textContent = "Lancer une sauvegarde";
+    sauvegarde.addEventListener("click", () => lancerSauvegarde(sauvegarde));
+
+    const nettoyage = document.createElement("button");
+    nettoyage.className = "btn danger";
+    nettoyage.textContent = "Supprimer la copie de controle";
+    nettoyage.addEventListener("click", () => nettoyerControle(nettoyage));
+
+    container.appendChild(sauvegarde);
+    container.appendChild(nettoyage);
   }
 
   if (view === "titres") {
@@ -783,5 +802,489 @@ qs("btn-confirm-delete").addEventListener("click", async () => {
 // ============================================================
 // INIT
 // ============================================================
+
+// ============================================================
+// RESTAURATION EN PRODUCTION (destructive)
+// ============================================================
+
+// La liste blanche des collections et la phrase de confirmation viennent du
+// serveur : le front ne les invente pas, et admin.py les revalide de toute
+// facon a l'appel.
+async function renderProduction() {
+  const cible = qs("admin-production");
+  try {
+    const [options, sauvegardes] = await Promise.all([
+      api("/admin/production"),
+      api("/admin/sauvegardes"),
+    ]);
+
+    if (!sauvegardes.items.length) {
+      cible.innerHTML = `<p class="markdown-status">Aucune sauvegarde disponible.</p>`;
+      return;
+    }
+
+    const collections = options.collections_autorisees
+      .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+      .join("");
+    const dumps = sauvegardes.items
+      .map(
+        (s) =>
+          `<option value="${escapeHtml(s.nom)}">${escapeHtml(s.nom)} — ${escapeHtml(s.taille)}${
+            s.contenu ? "" : " (sans manifeste)"
+          }</option>`
+      )
+      .join("");
+
+    cible.innerHTML = `
+      <div class="admin-form">
+        <label>Collection
+          <select id="prod-collection">${collections}</select>
+        </label>
+        <label>Sauvegarde
+          <select id="prod-sauvegarde">${dumps}</select>
+        </label>
+        <label>Confirmation — taper <code>${escapeHtml(options.phrase_confirmation)}</code>
+          <input type="text" id="prod-confirmation" placeholder="${escapeHtml(
+            options.phrase_confirmation
+          )}" autocomplete="off" />
+        </label>
+        <button class="btn danger" id="prod-lancer" disabled>
+          Ecraser la collection en production
+        </button>
+      </div>`;
+
+    const champ = qs("prod-confirmation");
+    const bouton = qs("prod-lancer");
+    // le bouton ne s'active que sur la phrase exacte
+    champ.addEventListener("input", () => {
+      bouton.disabled = champ.value.trim() !== options.phrase_confirmation;
+    });
+    bouton.addEventListener("click", () => lancerRestaurationProduction(bouton));
+  } catch (e) {
+    cible.innerHTML = `<p class="markdown-status">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function lancerRestaurationProduction(btn) {
+  const collection = qs("prod-collection").value;
+  const sauvegarde = qs("prod-sauvegarde").value;
+  const confirmation = qs("prod-confirmation").value.trim();
+
+  try {
+    const r = await suivre(
+      btn, "ecrasement en cours\u2026", `restauration en production de ${collection}`,
+      { operation: "production", sauvegarde },
+      () =>
+        api("/admin/production", {
+          method: "POST",
+          body: JSON.stringify({ collection, sauvegarde, confirmation }),
+        })
+    );
+
+    const sec = r.sauvegarde_de_securite;
+    const lignes = [
+      `collection ${r.base}.${r.collection}`,
+      `sauvegarde utilisee : ${r.sauvegarde}`,
+      `dump de securite avant drop : ${sec.taille} (${sec.documents} documents)`,
+      `  ${sec.dossier}`,
+      `documents : ${r.documents_avant} avant -> ${r.documents_apres} apres`,
+      `dans le dump : ${r.documents_dans_le_dump === null ? "inconnu" : r.documents_dans_le_dump}`,
+      `ecrits par mongorestore : ${r.documents_restaures}`,
+      `echecs : ${r.echecs_mongorestore}`,
+      `index apres : ${r.index_apres.join(", ")}`,
+      `restauration ${r.conforme ? "CONFORME" : "NON CONFORME"} en ${r.duree_s} s`,
+    ];
+    if (!r.fidelite_verifiable) {
+      lignes.push("sauvegarde sans manifeste : fidelite non verifiable");
+    }
+
+    journaliser(`restauration en production de ${r.collection}`, lignes);
+    toast(
+      r.conforme
+        ? `${r.collection} restauree en production (${r.documents_apres} documents)`
+        : "Restauration en production NON conforme",
+      r.conforme ? "success" : "error"
+    );
+
+    qs("prod-confirmation").value = "";
+    btn.disabled = true;
+    renderEtatAdmin();
+    renderSauvegardes();
+  } catch (e) {
+    journaliser("restauration en production en echec", [e.message]);
+    toast(e.message, "error");
+  }
+}
+
+// ============================================================
+// README
+// ============================================================
+
+let readmeRendu = false;
+
+async function loadReadme() {
+  if (readmeRendu) return;                  // un seul rendu par session
+  const cible = qs("readme-content");
+
+  try {
+    const data = await api("/readme");
+
+    if (!window.marked) {                   // CDN injoignable : source brute
+      cible.innerHTML = '<pre class="markdown-brut"></pre>';
+      cible.querySelector("pre").textContent = data.markdown;
+      return;
+    }
+
+    marked.setOptions({ gfm: true, breaks: false });
+    cible.innerHTML = marked.parse(data.markdown);
+    rendreMermaid(cible);
+    readmeRendu = true;
+  } catch (e) {
+    cible.innerHTML = '<p class="markdown-status">README indisponible.</p>';
+    toast(e.message, "error");
+  }
+}
+
+// marked rend les blocs ```mermaid en <code class="language-mermaid"> ; mermaid
+// attend un <pre class="mermaid">. Sans la librairie, le bloc reste du code,
+// donc lisible.
+function rendreMermaid(racine) {
+  const blocs = racine.querySelectorAll("code.language-mermaid");
+  if (!blocs.length || !window.mermaid) return;
+
+  blocs.forEach((code) => {
+    const hote = document.createElement("pre");
+    hote.className = "mermaid";
+    hote.textContent = code.textContent;
+    code.parentElement.replaceWith(hote);
+  });
+
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: "dark",
+    themeVariables: { fontFamily: "Inter, sans-serif" },
+  });
+  mermaid.run({ querySelector: ".mermaid" });
+}
+
+// ============================================================
+// ADMINISTRATION
+// ============================================================
+
+// Les operations sont synchrones : la requete HTTP dure le temps du mongodump.
+// Le bouton est donc desactive et libelle pendant l'attente, sinon rien ne
+// signale a l'utilisateur que le serveur travaille.
+async function occuper(btn, libelle, operation) {
+  const initial = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = libelle;
+  try {
+    return await operation();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = initial;
+  }
+}
+
+// Etat du journal. Les operations etant synchrones, c'est le seul endroit qui
+// peut montrer qu'il se passe quelque chose PENDANT l'attente : sans lui, le
+// panneau reste fige 20 a 30 s et on ne sait pas si le clic a pris.
+const journal = { titre: "", debut: 0, vivant: [], final: [] };
+
+function rendreJournal() {
+  const zone = qs("admin-journal");
+  if (!zone) return;
+  const morceaux = [];
+  if (journal.titre) morceaux.push(`--- ${journal.titre}`);
+  journal.vivant.forEach((l) => morceaux.push(`> ${l}`));
+  journal.final.forEach((l) => morceaux.push(l));
+  zone.textContent = morceaux.length ? morceaux.join("\n") : "Aucune operation lancee.";
+}
+
+function journaliser(titreOperation, lignes) {
+  journal.titre = titreOperation;
+  journal.vivant = [];
+  journal.final = lignes && lignes.length ? lignes : ["(aucune sortie)"];
+  rendreJournal();
+}
+
+// Valeur suivie d'une tranche, pour savoir si la progression a bouge.
+function valeurProgression(operation, p) {
+  if (!p || p.indisponible) return null;
+  if (operation === "sauvegarde") return p.octets;
+  if (operation === "restauration") return p.total;
+  return p.documents;
+}
+
+// Une ligne lisible a partir de la tranche renvoyee par /admin/progression.
+function ligneProgression(operation, p) {
+  if (!p || p.indisponible) return null;
+  const nb = (n) => Number(n).toLocaleString("fr-FR");
+  const part = p.part === null || p.part === undefined ? "" : ` (${p.part} %)`;
+
+  if (operation === "sauvegarde") {
+    return p.nom ? `${p.nom} : ${p.taille} ecrits${part}` : null;
+  }
+  const attendu = p.attendu ? ` / ${nb(p.attendu)}` : "";
+  if (operation === "restauration") {
+    return `copie : ${nb(p.total)}${attendu} documents${part}`;
+  }
+  return `${p.collection} : ${nb(p.documents)}${attendu} documents${part}`;
+}
+
+// Enveloppe occuper() en ajoutant tout le retour visuel : ligne de lancement
+// immediate, chrono, sondage de progression, defilement jusqu'au journal.
+// `sonde` est soit null (chrono seul), soit les parametres de /admin/progression.
+async function suivre(btn, libelle, titre, sonde, operation) {
+  journal.titre = titre;
+  journal.debut = Date.now();
+  journal.final = [];
+  journal.vivant = [
+    `lancee a ${new Date().toLocaleTimeString("fr-FR")}`,
+    "en cours... 0 s",
+  ];
+  rendreJournal();
+
+  const zone = qs("admin-journal");
+  if (zone) {
+    zone.classList.add("en-cours");
+    // les boutons sont dans la barre du haut, le journal en bas de page :
+    // sans ce defilement, le retour visuel reste hors de l'ecran
+    zone.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  toast(`${titre} : lancement`);
+
+  // Premiere valeur observee. Elle n'est PAS affichee : au demarrage d'une
+  // restauration, l'ancienne copie est encore complete et on afficherait 100 %
+  // pendant les secondes qui precedent le --drop. On n'affiche donc la
+  // progression qu'une fois qu'elle a bouge. Le chrono, lui, part de zero.
+  let reference = null;
+  let tics = 0;
+  const minuteur = setInterval(() => {
+    tics += 1;
+    const secondes = Math.round((Date.now() - journal.debut) / 1000);
+    journal.vivant[1] = `en cours... ${secondes} s`;
+    rendreJournal();
+
+    if (!sonde || tics % 3 !== 0) return;   // sondage toutes les ~1,5 s
+    const params = new URLSearchParams(sonde).toString();
+    api(`/admin/progression?${params}`)
+      .then((p) => {
+        const valeur = valeurProgression(sonde.operation, p);
+        if (valeur === null) return;
+        if (reference === null) {
+          reference = valeur;               // premier releve : on se tait
+          return;
+        }
+        if (valeur === reference && journal.vivant.length < 3) return;
+        const ligne = ligneProgression(sonde.operation, p);
+        if (ligne) {
+          journal.vivant[2] = ligne;
+          rendreJournal();
+        }
+      })
+      .catch(() => {
+        // Un sondage indisponible n'est pas une erreur de l'operation :
+        // on reste muet plutot que d'alarmer sur un symptome secondaire.
+      });
+  }, 500);
+
+  try {
+    return await occuper(btn, libelle, operation);
+  } finally {
+    clearInterval(minuteur);
+    if (zone) zone.classList.remove("en-cours");
+  }
+}
+
+async function loadAdmin() {
+  renderEtatAdmin();
+  renderOutilsAdmin();
+  renderSauvegardes();
+  renderProduction();
+}
+
+async function renderEtatAdmin() {
+  const cible = qs("admin-etat");
+  try {
+    const e = await api("/admin/etat");
+    // la jauge porte sur le CLUSTER : c'est lui que le quota M0 plafonne
+    const part = Math.min(100, (e.cluster_total_mo / e.quota_mo) * 100);
+    const c = e.cible;
+
+    const lignesCollections = Object.entries(e.collections)
+      .map(
+        ([nom, n]) =>
+          `<dt>${escapeHtml(nom)}</dt><dd>${n.toLocaleString("fr-FR")} documents,
+             ${e.index[nom]} index</dd>`
+      )
+      .join("");
+
+    const blocCible = c.joignable
+      ? `<dl class="admin-dl">
+           <dt>Cible</dt><dd><code>${escapeHtml(c.uri_hote)}</code> — MongoDB ${escapeHtml(c.version)}</dd>
+           <dt>Copie</dt><dd>${
+             c.copie_presente
+               ? `<code>${escapeHtml(c.base_de_controle)}</code> — ${c.copie_mo} Mo`
+               : "aucune"
+           }</dd>
+         </dl>`
+      : `<p class="admin-alerte">Instance de restauration injoignable sur
+           <code>${escapeHtml(c.uri_hote)}</code>. Demarrez MongoDB en local, ou
+           renseignez <code>MONGO_URI_RESTAURATION</code> dans le .env.</p>`;
+
+    cible.innerHTML = `
+      <dl class="admin-dl">
+        <dt>Base</dt><dd><code>${escapeHtml(e.base)}</code></dd>
+        ${lignesCollections}
+        <dt>Donnees</dt><dd>${e.donnees_mo} Mo</dd>
+        <dt>Index</dt><dd>${e.index_mo} Mo</dd>
+        <dt>Cluster</dt><dd><strong>${e.cluster_total_mo} Mo</strong> sur ${e.quota_mo} Mo</dd>
+      </dl>
+      <div class="admin-jauge"><span style="width:${part.toFixed(1)}%"></span></div>
+      <p class="admin-note">Marge annoncee ${e.marge_mo} Mo. Atlas facture plus que la
+        somme des dbStats et ne rend pas l'espace des bases supprimees : ce chiffre est
+        un plafond optimiste. C'est pourquoi la restauration va sur une autre instance.</p>
+      ${blocCible}`;
+  } catch (e) {
+    cible.innerHTML = `<p class="markdown-status">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function renderOutilsAdmin() {
+  const cible = qs("admin-outils");
+  try {
+    const o = await api("/admin/outils");
+    cible.innerHTML = `<dl class="admin-dl">${Object.entries(o)
+      .map(([nom, i]) => `<dt>${escapeHtml(nom)}</dt><dd>${escapeHtml(i.version)}</dd>`)
+      .join("")}</dl>`;
+  } catch (e) {
+    cible.innerHTML = `<p class="markdown-status">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function renderSauvegardes() {
+  const cible = qs("admin-sauvegardes");
+  try {
+    const { items } = await api("/admin/sauvegardes");
+    if (!items.length) {
+      cible.innerHTML = `<p class="markdown-status">Aucune sauvegarde. Lancez-en une depuis le bouton ci-dessus.</p>`;
+      return;
+    }
+    cible.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Sauvegarde</th><th>Taille</th><th>Date</th><th></th></tr></thead>
+          <tbody>
+            ${items
+              .map(
+                (s) => `<tr>
+                  <td class="id-cell">${escapeHtml(s.nom)}${s.complete ? "" : " [incomplete]"}</td>
+                  <td>${escapeHtml(s.taille)}</td>
+                  <td>${escapeHtml(s.modifie_le)}</td>
+                  <td><button class="btn" data-restaurer="${escapeHtml(s.nom)}">Restaurer</button></td>
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`;
+    cible.querySelectorAll("[data-restaurer]").forEach((btn) => {
+      btn.addEventListener("click", () => restaurerSauvegarde(btn.dataset.restaurer, btn));
+    });
+  } catch (e) {
+    cible.innerHTML = `<p class="markdown-status">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function lancerSauvegarde(btn) {
+  try {
+    const r = await suivre(
+      btn, "sauvegarde en cours…", "sauvegarde",
+      { operation: "sauvegarde" },
+      () => api("/admin/sauvegardes", { method: "POST" })
+    );
+    journaliser(`sauvegarde ${r.nom}`, r.journal);
+    toast(`Sauvegarde ${r.nom} : ${r.taille} en ${r.duree_s} s`);
+    renderSauvegardes();
+    renderEtatAdmin();
+  } catch (e) {
+    journaliser("sauvegarde en echec", [e.message]);
+    toast(e.message, "error");
+  }
+}
+
+async function restaurerSauvegarde(nom, btn) {
+  try {
+    const r = await suivre(
+      btn, "restauration…", `restauration de ${nom}`,
+      { operation: "restauration", sauvegarde: nom },
+      () => api("/admin/restauration", { method: "POST", body: JSON.stringify({ sauvegarde: nom }) })
+    );
+
+    const etiquette = (v) => {
+      if (v.identique === null) return "?    ";
+      return v.identique && v.index_identique !== false ? "OK   " : "ECART";
+    };
+
+    const lignes = Object.entries(r.comparaison).map(([c, v]) => {
+      const attendu = v.dump === null ? "inconnu" : v.dump;
+      return `${etiquette(v)} ${c} : dump ${attendu} -> copie ${v.copie} | index ${v.index_dump.length} -> ${v.index_copie.length}`;
+    });
+
+    const fidelite =
+      r.fidelite_au_dump === null ? "non verifiable" : r.fidelite_au_dump ? "oui" : "NON";
+
+    lignes.push(
+      `reference : ${r.reference}`,
+      `cible : ${r.base_de_controle} sur ${r.cible_hote} (${r.copie_mo} Mo)`,
+      `echecs mongorestore : ${r.echecs_mongorestore}`,
+      `ecriture sans perte : ${r.ecriture_sans_perte ? "oui" : "NON"} | fidelite au dump : ${fidelite}`,
+      `restauration ${r.conforme ? "CONFORME" : "NON CONFORME"} en ${r.duree_s} s`
+    );
+
+    // La production a le droit d'avoir change depuis la sauvegarde : on le
+    // signale sans en faire un echec, sinon le verdict devient faux des la
+    // premiere ecriture faite depuis l'onglet Artistes ou Titres.
+    if (r.derive_detectee) {
+      lignes.push("", "derive de la production depuis la sauvegarde (pas un echec) :");
+      Object.entries(r.derive_production).forEach(([c, d]) => {
+        if (d.ecart) {
+          lignes.push(
+            `  ${c} : sauvegarde ${d.sauvegarde} | production ${d.production} | ${d.ecart > 0 ? "+" : ""}${d.ecart}`
+          );
+        }
+      });
+    }
+
+    journaliser(`restauration de ${r.sauvegarde} vers ${r.cible_hote}`, lignes);
+    toast(
+      r.conforme ? "Restauration conforme au dump" : "Restauration NON conforme",
+      r.conforme ? "success" : "error"
+    );
+    renderEtatAdmin();
+  } catch (e) {
+    journaliser("restauration en echec", [e.message]);
+    toast(e.message, "error");
+  }
+}
+
+async function nettoyerControle(btn) {
+  try {
+    const r = await suivre(
+      btn, "suppression…", "suppression de la copie de controle", null,
+      () => api("/admin/controle", { method: "DELETE" })
+    );
+    journaliser("suppression de la copie de controle", [
+      r.etait_presente
+        ? `${r.base_supprimee} supprimee sur ${r.cible_hote}`
+        : `rien a supprimer sur ${r.cible_hote}`,
+    ]);
+    toast(r.etait_presente ? `${r.base_supprimee} supprimee` : "Aucune copie a supprimer");
+    renderEtatAdmin();
+  } catch (e) {
+    toast(e.message, "error");
+  }
+}
 
 setView("dashboard");
