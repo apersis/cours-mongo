@@ -33,6 +33,9 @@
         <button class="nav-item" data-view="readme">
           <span class="nav-icon">▤</span> Documentation
         </button>
+        <button class="nav-item" data-view="admin">
+          <span class="nav-icon">⚙</span> Administration
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -131,6 +134,41 @@
           <article class="markdown" id="readme-content">
             <p class="markdown-status">chargement du README…</p>
           </article>
+        </section>
+
+        <!-- ADMINISTRATION -->
+        <section class="view hidden" id="view-admin">
+          <div class="panel-grid">
+            <div class="panel">
+              <h3>État de la base</h3>
+              <div id="admin-etat"><p class="markdown-status">chargement…</p></div>
+            </div>
+            <div class="panel">
+              <h3>Outils externes</h3>
+              <div id="admin-outils"><p class="markdown-status">chargement…</p></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>Sauvegardes</h3>
+            <div id="admin-sauvegardes"><p class="markdown-status">chargement…</p></div>
+          </div>
+
+          <div class="panel danger-zone">
+            <h3>Zone destructive — restauration en production</h3>
+            <p class="admin-note">
+              Écrase une collection de <code>musique</code> sur le cluster du rendu
+              avec le contenu d'une sauvegarde. La collection actuelle est
+              <strong>supprimée</strong> puis réécrite. Un dump de sécurité de l'état
+              courant est pris automatiquement juste avant.
+            </p>
+            <div id="admin-production"><p class="markdown-status">chargement…</p></div>
+          </div>
+
+          <div class="panel">
+            <h3>Journal</h3>
+            <pre class="admin-journal" id="admin-journal">Aucune opération lancée.</pre>
+          </div>
         </section>
       </div>
     </main>

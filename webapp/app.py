@@ -8,6 +8,7 @@ import os
 import random
 import re
 import string
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,6 +23,12 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR.parent / ".env")
+
+# admin.py (livrable 6) vit a la racine du projet, a cote de populate.py
+if str(BASE_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR.parent))
+
+import admin  # noqa: E402  (l'import depend du sys.path ci-dessus)
 
 MONGO_URI = os.getenv("MONGO_URI")
 MONGO_DB = os.getenv("MONGO_DB", "musique")
@@ -612,6 +619,88 @@ def get_readme():
             ).isoformat(),
             "octets": infos.st_size,
         }
+    )
+
+
+# ============================================================
+# API ADMINISTRATION  (livrable 6 : sauvegarde et restauration)
+# ============================================================
+
+def executer_admin(operation):
+    """Lance une operation d'administration et traduit ses echecs en JSON.
+
+    admin.py leve AdminError au lieu d'appeler sys.exit : c'est ce qui permet
+    d'appeler exactement le meme code depuis la ligne de commande et depuis ici.
+    Le masquage de l'URI est fait dans admin.py, y compris sur les erreurs
+    inattendues : aucun mot de passe ne doit atteindre le navigateur.
+    """
+    try:
+        return jsonify(operation())
+    except admin.AdminError as e:
+        return error_response(str(e), 400)
+    except Exception as e:  # noqa: BLE001
+        return error_response(admin.masquer(str(e)), 500)
+
+
+@app.get("/api/admin/etat")
+def admin_etat():
+    return executer_admin(admin.etat)
+
+
+@app.get("/api/admin/outils")
+def admin_outils():
+    return executer_admin(admin.verifier_outils)
+
+
+@app.get("/api/admin/sauvegardes")
+def admin_lister_sauvegardes():
+    return executer_admin(lambda: {"items": admin.lister_sauvegardes()})
+
+
+@app.post("/api/admin/sauvegardes")
+def admin_sauvegarder():
+    return executer_admin(admin.sauvegarder)
+
+
+@app.post("/api/admin/restauration")
+def admin_restaurer():
+    data = request.get_json(force=True, silent=True) or {}
+    nom = (data.get("sauvegarde") or "").strip() or None
+    return executer_admin(lambda: admin.restaurer(nom))
+
+
+@app.delete("/api/admin/controle")
+def admin_supprimer_controle():
+    return executer_admin(admin.supprimer_controle)
+
+
+@app.get("/api/admin/production")
+def admin_production_options():
+    """Ce que le front doit savoir avant de proposer le bouton destructif."""
+    return jsonify(
+        {
+            "base": admin.NOM_BASE,
+            "collections_autorisees": list(
+                admin.COLLECTIONS_RESTAURABLES_EN_PRODUCTION),
+            "phrase_confirmation": admin.PHRASE_CONFIRMATION,
+        }
+    )
+
+
+@app.post("/api/admin/production")
+def admin_restaurer_production():
+    """DESTRUCTIF : ecrase une collection du cluster du rendu.
+
+    La collection et la phrase de confirmation viennent du client, mais c'est
+    admin.py qui les valide : liste blanche de collections, phrase exacte, dump
+    de securite avant le --drop. Rien de tout cela ne depend du front.
+    """
+    data = request.get_json(force=True, silent=True) or {}
+    collection = (data.get("collection") or "").strip()
+    sauvegarde = (data.get("sauvegarde") or "").strip() or None
+    confirmation = data.get("confirmation") or ""
+    return executer_admin(
+        lambda: admin.restaurer_en_production(collection, sauvegarde, confirmation)
     )
 
 
