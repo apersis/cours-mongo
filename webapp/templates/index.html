@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Musique · Console MongoDB</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">♪</div>
+        <div class="brand-text">
+          <span class="brand-title">Musique</span>
+          <span class="brand-sub">Console MongoDB</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-icon">◱</span> Tableau de bord
+        </button>
+        <button class="nav-item" data-view="artistes">
+          <span class="nav-icon">☺</span> Artistes
+        </button>
+        <button class="nav-item" data-view="titres">
+          <span class="nav-icon">♫</span> Titres
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="db-status" id="db-status">
+          <span class="dot"></span> connexion…
+        </div>
+        <div class="db-name">base <strong>musique</strong></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="view-title">Tableau de bord</h1>
+          <p id="view-subtitle">Vue d'ensemble de la base de données</p>
+        </div>
+        <div class="topbar-actions" id="topbar-actions">
+          <!-- injected per view -->
+        </div>
+      </header>
+
+      <div class="view-scroll">
+        <!-- DASHBOARD -->
+        <section class="view" id="view-dashboard">
+          <div class="stat-grid" id="stat-grid">
+            <div class="stat-card skeleton"></div>
+            <div class="stat-card skeleton"></div>
+            <div class="stat-card skeleton"></div>
+            <div class="stat-card skeleton"></div>
+          </div>
+
+          <div class="panel-grid">
+            <div class="panel">
+              <h3>Genres les plus fréquents</h3>
+              <div id="top-genres" class="bar-list"></div>
+            </div>
+            <div class="panel">
+              <h3>Artiste le plus suivi</h3>
+              <div id="top-artiste" class="highlight-card"></div>
+            </div>
+            <div class="panel">
+              <h3>Titre le plus populaire</h3>
+              <div id="top-titre" class="highlight-card"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ARTISTES -->
+        <section class="view hidden" id="view-artistes">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nom</th>
+                  <th>ID</th>
+                  <th>Genres</th>
+                  <th>Followers</th>
+                  <th>Popularité</th>
+                  <th>Jamais principal</th>
+                  <th class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="artistes-tbody">
+                <tr><td colspan="7" class="empty-cell">Chargement…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pagination" id="artistes-pagination"></div>
+        </section>
+
+        <!-- TITRES -->
+        <section class="view hidden" id="view-titres">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Titre</th>
+                  <th>Artiste principal</th>
+                  <th>Durée</th>
+                  <th>Popularité</th>
+                  <th>Explicite</th>
+                  <th>Année</th>
+                  <th class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="titres-tbody">
+                <tr><td colspan="7" class="empty-cell">Chargement…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pagination" id="titres-pagination"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL ARTISTE -->
+  <div class="modal-overlay hidden" id="modal-artiste">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-artiste-title">Nouvel artiste</h2>
+        <button class="icon-btn" data-close-modal="modal-artiste">✕</button>
+      </div>
+      <form id="form-artiste" class="modal-body">
+        <input type="hidden" id="artiste-original-id" />
+
+        <div class="field-row">
+          <label class="field">
+            <span>Identifiant (ID)</span>
+            <div class="input-with-btn">
+              <input type="text" id="artiste-id" placeholder="généré automatiquement" />
+              <button type="button" class="mini-btn" id="btn-gen-artiste-id">Générer</button>
+            </div>
+          </label>
+        </div>
+
+        <div class="field-row">
+          <label class="field grow">
+            <span>Nom *</span>
+            <input type="text" id="artiste-nom" required placeholder="Nom de l'artiste" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Genres <em>(séparés par des virgules)</em></span>
+          <input type="text" id="artiste-genres" placeholder="pop, rock, jazz…" />
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Followers</span>
+            <input type="number" id="artiste-followers" min="0" value="0" />
+          </label>
+          <label class="field">
+            <span>Popularité <em>(0-100)</em></span>
+            <input type="number" id="artiste-popularite" min="0" max="100" value="0" />
+          </label>
+        </div>
+
+        <label class="field checkbox-field">
+          <input type="checkbox" id="artiste-jamais-principal" />
+          <span>Jamais artiste principal sur un titre</span>
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" class="btn ghost" data-close-modal="modal-artiste">Annuler</button>
+          <button type="submit" class="btn primary">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL TITRE -->
+  <div class="modal-overlay hidden" id="modal-titre">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h2 id="modal-titre-title">Nouveau titre</h2>
+        <button class="icon-btn" data-close-modal="modal-titre">✕</button>
+      </div>
+      <form id="form-titre" class="modal-body">
+        <input type="hidden" id="titre-original-id" />
+
+        <div class="form-section">
+          <h4>Informations générales</h4>
+          <div class="field-row">
+            <label class="field">
+              <span>Identifiant (ID)</span>
+              <div class="input-with-btn">
+                <input type="text" id="titre-id" placeholder="généré automatiquement" />
+                <button type="button" class="mini-btn" id="btn-gen-titre-id">Générer</button>
+              </div>
+            </label>
+            <label class="field">
+              <span>Année de sortie</span>
+              <input type="number" id="titre-annee" min="1900" max="2100" placeholder="ex: 1998" />
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Nom du titre *</span>
+            <input type="text" id="titre-nom" required placeholder="Nom du titre" />
+          </label>
+
+          <label class="field">
+            <span>Artiste principal *</span>
+            <div class="picker" id="picker-principal">
+              <input type="text" id="titre-artiste-principal-search" placeholder="Rechercher un artiste…" autocomplete="off" />
+              <input type="hidden" id="titre-artiste-principal-id" />
+              <div class="picker-dropdown hidden"></div>
+            </div>
+          </label>
+
+          <label class="field">
+            <span>Artistes associés</span>
+            <div class="picker" id="picker-artistes">
+              <input type="text" id="titre-artistes-search" placeholder="Ajouter un artiste…" autocomplete="off" />
+              <div class="picker-dropdown hidden"></div>
+              <div class="chip-list" id="titre-artistes-chips"></div>
+            </div>
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span>Durée (ms)</span>
+              <input type="number" id="titre-duree" min="0" value="0" />
+            </label>
+            <label class="field">
+              <span>Popularité <em>(0-100)</em></span>
+              <input type="number" id="titre-popularite" min="0" max="100" value="0" />
+            </label>
+            <label class="field checkbox-field align-end">
+              <input type="checkbox" id="titre-explicit" />
+              <span>Contenu explicite</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h4>Caractéristiques audio</h4>
+          <div class="audio-grid">
+            <label class="field"><span>Danceability</span><input type="number" step="0.001" min="0" max="1" id="titre-danceability" value="0" /></label>
+            <label class="field"><span>Energy</span><input type="number" step="0.001" min="0" max="1" id="titre-energy" value="0" /></label>
+            <label class="field"><span>Loudness (dB)</span><input type="number" step="0.001" id="titre-loudness" value="0" /></label>
+            <label class="field"><span>Speechiness</span><input type="number" step="0.001" min="0" max="1" id="titre-speechiness" value="0" /></label>
+            <label class="field"><span>Acousticness</span><input type="number" step="0.001" min="0" max="1" id="titre-acousticness" value="0" /></label>
+            <label class="field"><span>Instrumentalness</span><input type="number" step="0.001" min="0" max="1" id="titre-instrumentalness" value="0" /></label>
+            <label class="field"><span>Liveness</span><input type="number" step="0.001" min="0" max="1" id="titre-liveness" value="0" /></label>
+            <label class="field"><span>Valence</span><input type="number" step="0.001" min="0" max="1" id="titre-valence" value="0" /></label>
+            <label class="field"><span>Tempo (BPM)</span><input type="number" step="0.001" min="0" id="titre-tempo" value="0" /></label>
+            <label class="field"><span>Key <em>(0-11)</em></span><input type="number" min="0" max="11" id="titre-key" value="0" /></label>
+            <label class="field"><span>Mode <em>(0/1)</em></span><input type="number" min="0" max="1" id="titre-mode" value="0" /></label>
+            <label class="field"><span>Time signature</span><input type="number" min="1" max="7" id="titre-time-signature" value="4" /></label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn ghost" data-close-modal="modal-titre">Annuler</button>
+          <button type="submit" class="btn primary">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL CONFIRMATION -->
+  <div class="modal-overlay hidden" id="modal-confirm">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2>Confirmer la suppression</h2>
+        <button class="icon-btn" data-close-modal="modal-confirm">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-text">Voulez-vous vraiment supprimer cet élément ?</p>
+        <div class="modal-footer">
+          <button type="button" class="btn ghost" data-close-modal="modal-confirm">Annuler</button>
+          <button type="button" class="btn danger" id="btn-confirm-delete">Supprimer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
