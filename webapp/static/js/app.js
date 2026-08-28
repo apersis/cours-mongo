@@ -84,6 +84,7 @@ const VIEW_META = {
   dashboard: { title: "Tableau de bord", subtitle: "Vue d'ensemble de la base de données" },
   artistes: { title: "Artistes", subtitle: "Gérer la collection des artistes" },
   titres: { title: "Titres", subtitle: "Gérer la collection des titres" },
+  readme: { title: "Documentation", subtitle: "README du projet, relu depuis README.md" },
 };
 
 function setView(view) {
@@ -103,6 +104,7 @@ function setView(view) {
   if (view === "dashboard") loadDashboard();
   if (view === "artistes") loadArtistes();
   if (view === "titres") loadTitres();
+  if (view === "readme") loadReadme();
 }
 
 function renderTopbarActions(view) {
@@ -783,5 +785,56 @@ qs("btn-confirm-delete").addEventListener("click", async () => {
 // ============================================================
 // INIT
 // ============================================================
+
+// ============================================================
+// README
+// ============================================================
+
+let readmeRendu = false;
+
+async function loadReadme() {
+  if (readmeRendu) return;                  // un seul rendu par session
+  const cible = qs("readme-content");
+
+  try {
+    const data = await api("/readme");
+
+    if (!window.marked) {                   // CDN injoignable : source brute
+      cible.innerHTML = '<pre class="markdown-brut"></pre>';
+      cible.querySelector("pre").textContent = data.markdown;
+      return;
+    }
+
+    marked.setOptions({ gfm: true, breaks: false });
+    cible.innerHTML = marked.parse(data.markdown);
+    rendreMermaid(cible);
+    readmeRendu = true;
+  } catch (e) {
+    cible.innerHTML = '<p class="markdown-status">README indisponible.</p>';
+    toast(e.message, "error");
+  }
+}
+
+// marked rend les blocs ```mermaid en <code class="language-mermaid"> ; mermaid
+// attend un <pre class="mermaid">. Sans la librairie, le bloc reste du code,
+// donc lisible.
+function rendreMermaid(racine) {
+  const blocs = racine.querySelectorAll("code.language-mermaid");
+  if (!blocs.length || !window.mermaid) return;
+
+  blocs.forEach((code) => {
+    const hote = document.createElement("pre");
+    hote.className = "mermaid";
+    hote.textContent = code.textContent;
+    code.parentElement.replaceWith(hote);
+  });
+
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: "dark",
+    themeVariables: { fontFamily: "Inter, sans-serif" },
+  });
+  mermaid.run({ querySelector: ".mermaid" });
+}
 
 setView("dashboard");

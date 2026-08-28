@@ -30,6 +30,9 @@
         <button class="nav-item" data-view="titres">
           <span class="nav-icon">♫</span> Titres
         </button>
+        <button class="nav-item" data-view="readme">
+          <span class="nav-icon">▤</span> Documentation
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -121,6 +124,13 @@
             </table>
           </div>
           <div class="pagination" id="titres-pagination"></div>
+        </section>
+
+        <!-- README -->
+        <section class="view hidden" id="view-readme">
+          <article class="markdown" id="readme-content">
+            <p class="markdown-status">chargement du README…</p>
+          </article>
         </section>
       </div>
     </main>
@@ -292,6 +302,8 @@
 
   <div class="toast-stack" id="toast-stack"></div>
 
+  <script defer src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
   <script src="/static/js/app.js"></script>
 </body>
 </html>

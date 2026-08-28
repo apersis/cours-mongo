@@ -581,6 +581,40 @@ def stats():
         return error_response(str(e), 500)
 
 
+# ============================================================
+# API README
+# ============================================================
+
+README_PATH = BASE_DIR.parent / "README.md"
+
+
+@app.get("/api/readme")
+def get_readme():
+    """Renvoie le README brut, relu sur disque a chaque appel.
+
+    Le chemin est constant : aucun segment ne vient de la requete, donc pas de
+    traversee de repertoire possible. Aucun cache cote serveur, c'est ce qui
+    rend la lecture dynamique.
+    """
+    try:
+        contenu = README_PATH.read_text(encoding="utf-8")
+        infos = README_PATH.stat()
+    except FileNotFoundError:
+        return error_response("README.md introuvable.", 404)
+    except OSError as e:
+        return error_response(str(e), 500)
+
+    return jsonify(
+        {
+            "markdown": contenu,
+            "modifie_le": datetime.fromtimestamp(
+                infos.st_mtime, timezone.utc
+            ).isoformat(),
+            "octets": infos.st_size,
+        }
+    )
+
+
 if __name__ == "__main__":
     try:
         client.admin.command("ping")

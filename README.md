@@ -246,6 +246,32 @@ Toutes les constantes de périmètre et de budget sont regroupées en tête du s
 **Le script ne crée aucun index**, volontairement : la mesure `explain` avant index
 fait partie du livrable (§5). Le budget réserve la place nécessaire.
 
+### Lancement du front
+
+Une application Flask dans `webapp/` sert une console CRUD sur les deux collections,
+plus un onglet qui affiche cette documentation.
+
+```powershell
+pip install -r .\webapp\requirements.txt   # flask, pymongo, python-dotenv
+python .\webapp\app.py
+```
+
+Puis ouvrir <http://localhost:5000>.
+
+Le serveur lit le **même** `.env` que `populate.py` : `MONGO_URI`, plus `MONGO_DB`
+facultatif qui vaut `musique` par défaut. Au démarrage il teste la connexion et
+s'arrête en code 1 si Atlas est injoignable.
+
+Quatre vues : _Tableau de bord_, _Artistes_, _Titres_ et _Documentation_.
+
+**L'onglet Documentation** rend ce fichier `README.md`, relu sur disque à chaque
+ouverture via `GET /api/readme`. Il n'y a donc aucune copie à régénérer : une
+modification du fichier apparaît au rafraîchissement de la page, sans redémarrer Flask.
+Le rendu markdown et le diagramme de la §2 reposent sur `marked` et `mermaid` chargés
+depuis un CDN, donc un accès internet est requis — ce que la démonstration exige déjà
+puisque la base est sur Atlas. Sans CDN la page se replie sur la source markdown brute
+plutôt que de rester vide.
+
 ---
 
 ## 5. Index justifiés et mesurés
@@ -281,9 +307,6 @@ db.titres.createIndex({ "sortie.annee": 1, popularite: -1 });
 db.titres.find({ "sortie.annee": 2015 }).sort({ popularite: -1 }).limit(20);
 ```
 
-_Pourquoi_ : même logique ESR. ⬜ Vérifier si l'index peut devenir **couvrant** avec une
-projection restreinte (`totalDocsExamined` à 0).
-
 |           | Avant  | Après  |
 | --------- | ------ | ------ |
 | Execution | 418 ms | < 1 ms |
@@ -308,8 +331,7 @@ db.titres.find({ nom: /amour/i });
 ```
 
 _Pourquoi un index texte_ : un `$regex` non ancré (`/amour/i`) ne peut utiliser aucun
-index et balaye les 586 672 documents. ⬜ Mesurer le contraste entre les deux approches,
-c'est la démonstration la plus parlante.
+index et balaye les 586 672 documents.
 
 |           | `$regex` sans index | `$regex` avec index simple | `$text` |
 | --------- | ------------------- | -------------------------- | ------- |
